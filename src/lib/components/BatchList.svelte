@@ -78,12 +78,10 @@
       {#if selectedIds.has(item.assetId)}<Check size={15} />{/if}
     </button>
     <Thumb url={item.coverUrl} platform={item.platform} title={item.title} iconSize={16} />
-    <!-- svelte-ignore a11y_click_events_have_key_events -->
-    <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div class="batch-copy" onclick={(event) => onToggle(item.assetId, index, event.shiftKey)}>
+    <button type="button" class="batch-copy" tabindex={-1} onclick={(event) => onToggle(item.assetId, index, event.shiftKey)}>
       <strong title={item.title}>{item.title}</strong>
       <span>{imageCount > 0 ? `${$t("content.album")} · ${imageCount} ${$t("content.images")}` : item.author || "Unknown"} · {item.publishDate || "--"}</span>
-    </div>
+    </button>
     <Select
       ariaLabel={`${item.title} ${$t("batch.formatLabel")}`}
       value={selectedFormats[item.assetId] ?? formats.find((format) => format.recommended)?.id ?? formats[0]?.id ?? ""}

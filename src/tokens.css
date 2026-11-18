@@ -47,7 +47,7 @@
   --radius-l: 12px;
   --shadow-pop: 0 24px 70px rgba(0, 0, 0, .5);
   --shadow-card: 0 1px 0 rgba(255, 255, 255, .03) inset, 0 12px 32px rgba(0, 0, 0, .22);
-  --ease: cubic-bezier(.22, .61, .21, 1);
+  --ease: cubic-bezier(.22, 1, .36, 1);
 }
 
 /* macOS 端：系统字体栈 + 圆角向 macOS 靠拢（英文模式仍以 IBM Plex Sans 为先，由下方 [data-language="en"] 覆盖） */

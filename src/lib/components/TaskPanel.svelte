@@ -38,31 +38,33 @@
           {#if task.etaText && task.status === "downloading"}<span>{task.etaText}</span>{/if}
         </div>
       </div>
-      <span class="task-percent">{task.progress}%</span>
+      <div class="task-side">
+        <span class="task-percent">{task.progress}%</span>
+        <div class="task-actions">
+          {#if task.status === "downloading" && task.supportsPause}
+            <button class="icon-button" type="button" title={$t("common.pause")} aria-label={`${$t("common.pause")} ${task.title}`} onclick={() => onControl(task, "pause")}><Pause size={14} /></button>
+          {:else if task.status === "paused"}
+            <button class="icon-button" type="button" title={$t("common.resume")} aria-label={`${$t("common.resume")} ${task.title}`} onclick={() => onControl(task, "resume")}><Play size={14} /></button>
+          {/if}
+          {#if task.supportsCancel && ACTIVE_STATUSES.includes(task.status)}
+            <button class="icon-button" type="button" title={$t("common.cancel")} aria-label={`${$t("common.cancel")} ${task.title}`} onclick={() => onControl(task, "cancel")}><X size={14} /></button>
+          {/if}
+          {#if task.canRetry && ["failed", "cancelled"].includes(task.status)}
+            <button class="icon-button" type="button" title={$t("common.retry")} aria-label={`${$t("common.retry")} ${task.title}`} onclick={() => onControl(task, "retry")}><RefreshCw size={14} /></button>
+          {/if}
+          {#if task.outputPath}
+            <button class="icon-button" type="button" title={$t("task.revealFile")} aria-label={`${$t("task.revealFile")} ${task.title}`} onclick={() => onReveal(task)}><FolderOpen size={14} /></button>
+          {/if}
+          {#if ["completed", "failed", "cancelled"].includes(task.status)}
+            <button class="icon-button task-remove" type="button" title={$t("task.remove")} aria-label={`${$t("task.remove")} ${task.title}`} onclick={() => onRemove(task)}>
+              <X size={14} />
+            </button>
+          {/if}
+        </div>
+      </div>
       {#if task.message}<p class="task-error" class:task-note={task.status !== "failed"}>{task.message}</p>{/if}
     </div>
     <div class="progress-track"><i style:width={`${task.progress}%`}></i></div>
-    <div class="task-actions">
-      {#if task.status === "downloading" && task.supportsPause}
-        <button class="icon-button" type="button" title={$t("common.pause")} aria-label={`${$t("common.pause")} ${task.title}`} onclick={() => onControl(task, "pause")}><Pause size={15} /></button>
-      {:else if task.status === "paused"}
-        <button class="icon-button" type="button" title={$t("common.resume")} aria-label={`${$t("common.resume")} ${task.title}`} onclick={() => onControl(task, "resume")}><Play size={15} /></button>
-      {/if}
-      {#if task.supportsCancel && ACTIVE_STATUSES.includes(task.status)}
-        <button class="icon-button" type="button" title={$t("common.cancel")} aria-label={`${$t("common.cancel")} ${task.title}`} onclick={() => onControl(task, "cancel")}><X size={15} /></button>
-      {/if}
-      {#if task.canRetry && ["failed", "cancelled"].includes(task.status)}
-        <button class="icon-button" type="button" title={$t("common.retry")} aria-label={`${$t("common.retry")} ${task.title}`} onclick={() => onControl(task, "retry")}><RefreshCw size={15} /></button>
-      {/if}
-      {#if task.outputPath}
-        <button class="icon-button" type="button" title={$t("task.revealFile")} aria-label={`${$t("task.revealFile")} ${task.title}`} onclick={() => onReveal(task)}><FolderOpen size={15} /></button>
-      {/if}
-      {#if ["completed", "failed", "cancelled"].includes(task.status)}
-        <button class="icon-button task-remove" type="button" title={$t("task.remove")} aria-label={`${$t("task.remove")} ${task.title}`} onclick={() => onRemove(task)}>
-          <X size={15} />
-        </button>
-      {/if}
-    </div>
   </article>
 {/snippet}
 
