@@ -20,7 +20,6 @@
     Search,
     Settings,
     SquareStack,
-    Trash2,
     X
   } from "@lucide/svelte";
   import appIconUrl from "../src-tauri/icons/icon.png";
@@ -48,6 +47,7 @@
     fetchThumbnail,
     getAnalysisProgress,
     getBootstrapState,
+    hasTauriRuntime,
     importBrowserCookies,
     isFramelessWindows,
     listBrowserSources,
@@ -62,10 +62,10 @@
     openPlatformLogin,
     subscribeLoginImported
   } from "./lib/backend";
-  import { setLanguage, t } from "./lib/i18n";
+  import { setLanguage, t, tRaw } from "./lib/i18n";
   import { createDefaultDownloadOptions, formatDuration, hasSelectedDownloadOptions, pickPreferredFormat, resolveErrorMessage, visibleFormats } from "./lib/media";
-  import { validateInputTarget, type WorkflowMode } from "./lib/input-validation";
-  import { platformMeta } from "./lib/options";
+  import { resolveInputRoute, validateInputTarget, type WorkflowMode } from "./lib/input-validation";
+  import { getPlatformLabel, platformMeta } from "./lib/options";
   import { createMacShellDrag } from "./lib/mac-shell";
   import { createYouTubeBatchHydration } from "./lib/youtube-hydration";
   import type {
@@ -84,6 +84,7 @@
   } from "./lib/types";
 
   type View = "download" | "history";
+  type SettingsSection = "auth" | "download" | "appearance" | "about";
   let bootstrap = $state<BootstrapState | null>(null);
   let view = $state<View>("download");
   let platform = $state<PlatformId>("douyin");
@@ -104,10 +105,15 @@
   let lastSelectionIndex = $state<number | null>(null);
   let downloadOptions = $state(createDefaultDownloadOptions());
   let settingsOpen = $state(false);
+  let settingsSection = $state<SettingsSection>("auth");
+  let settingsPlatform = $state<PlatformId>("douyin");
   let queueCollapsed = $state(false);
   let browserSources = $state<BrowserSource[]>([]);
   let history = $state<DownloadHistoryEntry[]>([]);
   let historyLoading = $state(false);
+  let historyQuery = $state("");
+  let historyPlatform = $state<"all" | PlatformId>("all");
+
   // 每个「平台 × 模式」一份解析运行时：三平台的主页/合集/单视频可同时解析，
   // 进度与报错互不覆盖，切换平台或模式后再切回也能看到原进度
   type ModeAnalysis = {
@@ -129,11 +135,8 @@
   const scopeAnalysis = (mode: WorkflowMode) => modeAnalysis[scopeOf(platform, mode)];
   const platformBusy = (platformId: string) =>
     WORKFLOW_MODES.some((mode) => modeAnalysis[`${platformId}:${mode}`]?.analyzing);
-  // YouTube 清晰度补全按批次 hydrationKey 认领工作区：主页/合集、
-  // 不同平台的补全会话互不干扰，靠 hydrationKey 失配自动终止孤儿会话
   const youtubeHydrations = new Map<string, Promise<number>>();
 
-  // 每个「平台 × 模式」一份解析结果快照：切换平台或模式时不丢弃已解析内容
   type WorkspaceSnapshot = {
     rawInput: string;
     preview: VideoAsset | null;
@@ -159,10 +162,8 @@
     (!downloadOptions.downloadVideo || previewIsAlbum || Boolean(selectedFormatId))
   );
   let selectedCount = $derived(selectedProfileIds.size);
-  // 清晰度补全失败的条目数与补全进行中状态，用于「重读失败清晰度」按钮
   let failedFormatCount = $derived(profile?.items.filter((item) => item.formatStatus === "failed").length ?? 0);
   let profileHydrating = $derived(profile?.items.some((item) => item.formatStatus === "pending") ?? false);
-  // 批量列表按标题/作者过滤；shift 连选也基于过滤后的可见顺序
   let visibleProfileItems = $derived.by(() => {
     const items = profile?.items ?? [];
     const query = batchFilter.trim().toLowerCase();
@@ -171,7 +172,14 @@
       item.title.toLowerCase().includes(query) || item.author.toLowerCase().includes(query)
     );
   });
-  // 批量解析有结果后控制台折叠为细条，把垂直空间让给列表；用户可手动展开改链接
+  let visibleHistory = $derived.by(() => {
+    const query = historyQuery.trim().toLowerCase();
+    return history.filter((entry) => {
+      if (historyPlatform !== "all" && entry.platform !== historyPlatform) return false;
+      if (query && !entry.title.toLowerCase().includes(query)) return false;
+      return true;
+    });
+  });
   let batchConsoleExpanded = $state(false);
   let consoleCollapsed = $derived(workflowMode !== "single" && !!profile && !batchConsoleExpanded);
   let activeTaskCount = $derived(bootstrap?.tasks.filter((task) => ["queued", "downloading", "paused"].includes(task.status)).length ?? 0);
@@ -181,7 +189,6 @@
 
   function pushToast(kind: "success" | "error", text: string) {
     const id = ++toastSequence;
-    // toast 文案统一去掉结尾句号，保持轻量
     const message = text.replace(/[。.!！]+$/u, "").trim();
     toasts = [...toasts.slice(-2), { id, kind, text: message }];
     window.setTimeout(() => {
@@ -199,9 +206,22 @@
     return new Date(seconds * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
   }
 
+  function leafDirectoryName(dir: string | undefined) {
+    if (!dir) return "--";
+    const trimmed = dir.replace(/[\\/]+$/, "");
+    const parts = trimmed.split(/[\\/]/).filter(Boolean);
+    return parts.at(-1) ?? trimmed;
+  }
+
   onMount(() => {
     let unlisten: (() => void) | undefined;
     let unlistenLogin: (() => void) | undefined;
+    const narrowQuery = window.matchMedia("(max-width: 920px)");
+    if (narrowQuery.matches) queueCollapsed = true;
+    const onNarrowChange = (event: MediaQueryListEvent) => {
+      if (event.matches) queueCollapsed = true;
+    };
+    narrowQuery.addEventListener("change", onNarrowChange);
     void (async () => {
       bootstrap = await getBootstrapState();
       document.documentElement.dataset.theme = bootstrap.theme;
@@ -209,12 +229,12 @@
       setLanguage(bootstrap.language);
       preview = null;
       unlisten = await subscribeTaskEvents(applyTaskEvent);
-      unlistenLogin = await subscribeLoginImported((platform) => {
-        // 应用内登录窗口导入成功：刷新登录态展示
-        bootstrap!.platformAuth[platform] = { mode: "webview", status: "active", consentedAt: Math.floor(Date.now() / 1000) };
+      unlistenLogin = await subscribeLoginImported((platformId) => {
+        bootstrap!.platformAuth[platformId] = { mode: "webview", status: "active", consentedAt: Math.floor(Date.now() / 1000) };
       });
     })().catch((error) => (errorMessage = resolveErrorMessage(error)));
     return () => {
+      narrowQuery.removeEventListener("change", onNarrowChange);
       unlisten?.();
       unlistenLogin?.();
     };
@@ -266,7 +286,6 @@
       selectedProfileIds = snapshot.selectedProfileIds;
       selectedProfileFormats = snapshot.selectedProfileFormats;
       lastSelectionIndex = snapshot.lastSelectionIndex;
-      // YouTube 清晰度补全在后台持续进行；若会话已结束且有残留待读条目，则补齐
       if (profile && profile.items.some((item) => item.formatStatus === "pending")) {
         const batch = profile;
         void hydrateYouTubeBatchFormats(batch, scope).catch(() => 0);
@@ -287,7 +306,6 @@
 
   function selectPlatform(next: PlatformId) {
     if (next === platform) return;
-    // 切换平台不再清空任何解析成果：快照当前作用域，恢复目标平台的作用域
     saveCurrentSnapshot();
     platform = next;
     batchConsoleExpanded = false;
@@ -303,7 +321,7 @@
     restoreScopeSnapshot(scopeOf(platform, next));
   }
 
-  function startProgressPolling(scope: string, sessionId: string) {
+  function startProgressPolling(scope: string, sessionId: string, generation: number) {
     let stopped = false;
     let reading = false;
     const read = async () => {
@@ -311,7 +329,9 @@
       reading = true;
       try {
         const next = await getAnalysisProgress(sessionId);
-        if (!stopped && next) modeAnalysis[scope].progress = next;
+        if (!stopped && next && modeAnalysis[scope].generation === generation) {
+          modeAnalysis[scope].progress = next;
+        }
       } catch {
         // A progress read is advisory; the parser result remains authoritative.
       } finally {
@@ -330,7 +350,7 @@
     try {
       rawInput = await navigator.clipboard.readText();
     } catch {
-      errorMessage = "无法读取剪贴板。";
+      errorMessage = tRaw("workspace.clipboardError");
     }
   }
 
@@ -368,7 +388,6 @@
     );
     if (candidates.length === 0) return;
 
-    // 解析在后台完成时，封面写进该作用域的快照，切回即可看到
     const liveMatch = () => scopeOf(platform, workflowMode) === scope && preview?.assetId === asset.assetId && preview.sourceUrl === asset.sourceUrl;
     const matchesSnapshot = () => {
       const snapshot = workspaceSnapshots.get(scope);
@@ -377,12 +396,12 @@
         : null;
     };
 
-    let lastError = "没有可用封面。";
+    let lastError = "--";
     for (const candidate of candidates) {
       try {
         const thumbnail = await fetchThumbnail(candidate);
         if (asset.platform === "douyin" && await thumbnailIsBlank(thumbnail)) {
-          lastError = "候选封面是空白图片。";
+          lastError = "blank";
           continue;
         }
         if (liveMatch() && preview) {
@@ -404,7 +423,7 @@
     }
     if (liveMatch()) {
       previewCoverFailed = true;
-      pushToast("error", `作品已解析，但缩略图加载失败：${lastError}`);
+      pushToast("error", `${tRaw("single.coverLoadFailed")}${lastError}`);
     } else {
       const snapshot = matchesSnapshot();
       if (snapshot) snapshot.previewCoverFailed = true;
@@ -412,7 +431,6 @@
   }
 
   function hydrateYouTubeBatchFormats(batch: ProfileBatch, ownerScope: string): Promise<number> {
-    // 同一批次只跑一个补全会话：切走时会话在后台继续，切回后直接加入进行中的会话
     const key = (batch.hydrationKey ??= crypto.randomUUID());
     const existing = youtubeHydrations.get(key);
     if (existing) return existing;
@@ -437,12 +455,36 @@
     activeSessionCount: () => youtubeHydrations.size
   });
 
+  function cancelAnalysis() {
+    const scope = scopeOf(platform, workflowMode);
+    const runtime = modeAnalysis[scope];
+    if (!runtime.analyzing) return;
+    runtime.generation += 1;
+    runtime.analyzing = false;
+    runtime.progress = null;
+    runtime.error = "";
+  }
+
   async function analyze() {
-    const mode = workflowMode;
-    const scope = scopeOf(platform, mode);
     const input = rawInput.trim();
     if (!input) return;
-    const validationError = validateInputTarget(input, platform, mode);
+
+    // 自动路由：若粘贴的是另一个平台或模式的合法链接，自动保存当前快照并切过去立即解析
+    const route = resolveInputRoute(input, platform, workflowMode);
+    if (route && route.switched) {
+      const priorSnapshot = workspaceSnapshots.get(scopeOf(platform, workflowMode));
+      rawInput = priorSnapshot?.rawInput ?? "";
+      saveCurrentSnapshot();
+      platform = route.platform;
+      workflowMode = route.mode;
+      batchConsoleExpanded = false;
+      restoreScopeSnapshot(scopeOf(route.platform, route.mode));
+      rawInput = input;
+    }
+
+    const mode = workflowMode;
+    const scope = scopeOf(platform, mode);
+    const validationError = validateInputTarget(input, platform, mode, bootstrap?.language ?? "zh-CN");
     if (validationError) {
       modeAnalysis[scope].error = validationError;
       return;
@@ -451,20 +493,19 @@
     const runtime = modeAnalysis[scope];
     const generation = ++runtime.generation;
     const sessionId = crypto.randomUUID();
-    const stopProgressPolling = startProgressPolling(scope, sessionId);
+    const stopProgressPolling = startProgressPolling(scope, sessionId, generation);
     runtime.analyzing = true;
     runtime.progress = {
       current: 0,
       total: 0,
       message: mode === "profile"
-        ? "正在建立频道作品索引…"
+        ? tRaw("progress.indexingChannel")
         : mode === "playlist"
-          ? "正在建立合集作品索引…"
-          : "正在解析作品链接…"
+          ? tRaw("progress.indexingPlaylist")
+          : tRaw("progress.analyzingLink")
     };
     runtime.error = "";
     errorMessage = "";
-    // 发起新解析后收起手动展开的控制台，结果出来后自动回到细条形态
     batchConsoleExpanded = false;
     try {
       if (mode === "single") {
@@ -481,7 +522,6 @@
           formatsExpanded = false;
           selectedFormatId = nextFormatId;
         } else {
-          // 解析在后台完成：写入该作用域的快照，切回即可看到结果
           const snapshot = workspaceSnapshots.get(scope);
           if (snapshot) {
             snapshot.preview = asset;
@@ -507,7 +547,6 @@
         }
         if (isYouTube) {
           stopProgressPolling();
-          // 清晰度补全在后台持续进行：切换平台或模式不中断，analyze 也不等待它完成
           void hydrateYouTubeBatchFormats(batch, scope);
         } else {
           const nextFormats = Object.fromEntries(batch.items.map((item) => {
@@ -524,15 +563,18 @@
         }
       }
     } catch (error) {
-      runtime.error = resolveErrorMessage(error);
+      if (generation === runtime.generation) {
+        runtime.error = resolveErrorMessage(error);
+      }
     } finally {
       stopProgressPolling();
       await clearAnalysisProgress(sessionId).catch(() => undefined);
-      // YouTube 批量清晰度补全仍在后台进行时，保留它的进度展示
-      const batch = scopeOf(platform, workflowMode) === scope ? profile : workspaceSnapshots.get(scope)?.profile;
-      const hydrating = batch?.items.some((item) => item.formatStatus === "pending") ?? false;
-      if (!hydrating) runtime.progress = null;
-      runtime.analyzing = false;
+      if (generation === runtime.generation) {
+        const batch = scopeOf(platform, workflowMode) === scope ? profile : workspaceSnapshots.get(scope)?.profile;
+        const hydrating = batch?.items.some((item) => item.formatStatus === "pending") ?? false;
+        if (!hydrating) runtime.progress = null;
+        runtime.analyzing = false;
+      }
     }
   }
 
@@ -623,7 +665,6 @@
     selectedProfileIds = new Set(profile.items.filter((item) => !selectedProfileIds.has(item.assetId)).map((item) => item.assetId));
   }
 
-  // 只补读清晰度失败的条目：补全会话本身会跳过已加载条目，重读少量失败项无需整批重来
   function retryFailedFormats() {
     if (!profile || failedFormatCount === 0) return;
     void hydrateYouTubeBatchFormats(profile, scopeOf(platform, workflowMode)).catch(() => 0);
@@ -637,7 +678,9 @@
     }
   }
 
-  async function openSettings() {
+  async function openSettings(targetSection: SettingsSection = "auth", targetPlatform: PlatformId = platform) {
+    settingsSection = targetSection;
+    settingsPlatform = targetPlatform;
     settingsOpen = true;
     try {
       browserSources = await listBrowserSources();
@@ -646,7 +689,36 @@
     }
   }
 
-  async function handleSaveSettings(payload: SaveSettingsPayload) {
+  async function quickPickSaveDirectory() {
+    if (!bootstrap || operationBusy) return;
+    if (!hasTauriRuntime()) {
+      await openSettings("download", platform);
+      return;
+    }
+    try {
+      const next = await pickSaveDirectory(bootstrap.saveDirectory);
+      if (next && next !== bootstrap.saveDirectory) {
+        await handleSaveSettings({
+          saveDirectory: next,
+          downloadMode: "manual",
+          qualityPreference: bootstrap.qualityPreference,
+          autoRevealInFinder: bootstrap.autoRevealInFinder,
+          maxConcurrentDownloads: bootstrap.maxConcurrentDownloads,
+          proxyUrl: bootstrap.proxyUrl,
+          speedLimit: bootstrap.speedLimit,
+          autoUpdate: bootstrap.autoUpdate,
+          theme: bootstrap.theme,
+          notifyOnComplete: bootstrap.notifyOnComplete,
+          language: bootstrap.language
+        }, false);
+        pushToast("success", $t("app.settingsSaved"));
+      }
+    } catch (error) {
+      errorMessage = resolveErrorMessage(error);
+    }
+  }
+
+  async function handleSaveSettings(payload: SaveSettingsPayload, closeAfter = true) {
     if (!bootstrap) return;
     operationBusy = true;
     try {
@@ -655,7 +727,10 @@
       document.documentElement.dataset.theme = bootstrap.theme;
       document.documentElement.lang = bootstrap.language;
       setLanguage(bootstrap.language);
-      settingsOpen = false;
+      if (closeAfter) {
+        settingsOpen = false;
+        pushToast("success", $t("app.settingsSaved"));
+      }
     } finally {
       operationBusy = false;
     }
@@ -726,7 +801,6 @@
     finally { historyLoading = false; }
   }
 
-  // macOS 隐藏标题栏（红绿灯悬浮）下，顶栏与侧栏空白区充当窗口拖拽区，双击缩放
   const {
     macDesktop,
     handleMouseDown: handleMacShellMouseDown,
@@ -734,13 +808,13 @@
   } = createMacShellDrag();
 </script>
 
-<svelte:head><meta name="theme-color" content="#08070a" /></svelte:head>
+<svelte:head><meta name="theme-color" content={bootstrap?.theme === "light" ? "#eef0f1" : "#0b0d0e"} /></svelte:head>
 
 <svelte:window onmousedown={handleMacShellMouseDown} ondblclick={handleMacShellDblClick} />
 
 <svelte:boundary onerror={(error) => (errorMessage = resolveErrorMessage(error))}>
   <div class="app-shell" class:has-titlebar={isFramelessWindows()} class:is-macos={macDesktop} data-platform={platform} data-language={bootstrap?.language ?? "zh-CN"}>
-    <div class="app-frame">
+    <div class="app-frame" inert={settingsOpen}>
     {#if macDesktop}<div class="mac-titlebar" aria-hidden="true"></div>{/if}
     <TitleBar />
     <aside class="nav-rail" aria-label={$t("app.mainNavigation")}>
@@ -749,7 +823,7 @@
         <button class:active={view === "download"} class="rail-button" type="button" title={$t("common.download")} aria-label={$t("common.download")} onclick={() => (view = "download")}><Download size={19} /></button>
         <button class:active={view === "history"} class="rail-button" type="button" title={$t("history.title")} aria-label={$t("history.title")} onclick={loadHistory}><History size={19} /></button>
       </nav>
-      <button class="rail-button" type="button" title={$t("app.settings")} aria-label={$t("app.settings")} onclick={openSettings}><Settings size={19} /></button>
+      <button class="rail-button" type="button" title={$t("app.settings")} aria-label={$t("app.settings")} onclick={() => openSettings("auth", platform)}><Settings size={19} /></button>
     </aside>
 
     <main class="main-stage">
@@ -761,20 +835,36 @@
 
       {#if view === "history"}
         <section class="history-workspace">
-          <header><h1>{$t("history.title")}</h1><strong>{history.length} {$t("history.entries")}</strong></header>
+          <header>
+            <h1>{$t("history.title")}</h1>
+            <strong>{visibleHistory.length} {$t("history.entries")}</strong>
+          </header>
+          <div class="history-toolbar">
+            <div class="history-pills" role="tablist" aria-label={$t("workspace.platformSwitch")}>
+              <button class="history-pill" class:active={historyPlatform === "all"} type="button" role="tab" aria-selected={historyPlatform === "all"} onclick={() => (historyPlatform = "all")}>{$t("history.allPlatforms")}</button>
+              {#each Object.keys(platformMeta) as id}
+                <button class="history-pill" class:active={historyPlatform === id} type="button" role="tab" aria-selected={historyPlatform === id} onclick={() => (historyPlatform = id as PlatformId)}>{getPlatformLabel(id as PlatformId, $t)}</button>
+              {/each}
+            </div>
+            <label class="batch-filter">
+              <Search size={13} />
+              <input type="search" bind:value={historyQuery} placeholder={$t("history.searchPlaceholder")} aria-label={$t("history.searchPlaceholder")} />
+              {#if historyQuery}<button class="batch-filter-clear" type="button" aria-label={$t("common.close")} onclick={() => (historyQuery = "")}><X size={12} /></button>{/if}
+            </label>
+          </div>
           {#if historyLoading}<div class="center-loader"><LoaderCircle class="spin" size={22} /></div>{:else}
             <div class="history-list">
-              {#each history as entry (entry.platform + entry.assetId)}
+              {#each visibleHistory as entry (entry.platform + entry.assetId)}
                 <article>
                   <Thumb url={entry.coverUrl} platform={entry.platform} title={entry.title} />
-                  <b style:--platform-color={platformMeta[entry.platform].color}>{platformMeta[entry.platform].label}</b>
+                  <b style:--platform-color={platformMeta[entry.platform].color}>{getPlatformLabel(entry.platform, $t)}</b>
                   <strong title={entry.title}>{entry.title}</strong>
                   <time>{formatHistoryTime(entry.downloadedAt)}</time>
                   {#if entry.outputPath}
                     <button class="icon-button" type="button" title={$t("task.revealFile")} aria-label={$t("task.revealFile")} onclick={() => openInFileManager(entry.outputPath!, true)}><FolderOpen size={16} /></button>
                   {/if}
                 </article>
-              {:else}<div class="empty-state">{$t("history.empty")}</div>{/each}
+              {:else}<div class="empty-state">{history.length === 0 ? $t("history.empty") : $t("history.noMatch")}</div>{/each}
             </div>
           {/if}
         </section>
@@ -782,9 +872,9 @@
         <section class="download-workspace" class:batch-mode={workflowMode !== "single"} class:console-open={workflowMode !== "single" && !consoleCollapsed}>
           <div class="workspace-heading">
             <div><h1>{$t("workspace.title")}</h1></div>
-            <div class="platform-switch" role="tablist" aria-label="平台">
+            <div class="platform-switch" role="tablist" aria-label={$t("workspace.platformSwitch")}>
               {#each Object.keys(platformMeta) as id}
-                <button class:active={platform === id} style:--platform-color={platformMeta[id as PlatformId].color} type="button" role="tab" aria-selected={platform === id} onclick={() => selectPlatform(id as PlatformId)}><PlatformIcon platform={id as PlatformId} size={14} />{platformMeta[id as PlatformId].label}{#if platformBusy(id)}<i class="mode-busy-dot" aria-hidden="true"></i>{/if}</button>
+                <button class:active={platform === id} style:--platform-color={platformMeta[id as PlatformId].color} type="button" role="tab" aria-selected={platform === id} onclick={() => selectPlatform(id as PlatformId)}><PlatformIcon platform={id as PlatformId} size={14} />{getPlatformLabel(id as PlatformId, $t)}{#if platformBusy(id)}<i class="mode-busy-dot" aria-hidden="true"></i>{/if}</button>
               {/each}
             </div>
           </div>
@@ -799,18 +889,34 @@
           {:else}
           <div class="input-console">
             <div class="console-head">
-              <div class="mode-switch" role="tablist" aria-label={$t("workspace.mode")} style:--platform-color={platformMeta[platform].color}><button class:active={workflowMode === "single"} type="button" role="tab" onclick={() => selectWorkflowMode("single")}><Download size={15} />{$t("workspace.single")}{#if scopeAnalysis("single").analyzing}<i class="mode-busy-dot" aria-hidden="true"></i>{/if}</button><button class:active={workflowMode === "profile"} type="button" role="tab" onclick={() => selectWorkflowMode("profile")}><SquareStack size={15} />{platform === "youtube" ? $t("workspace.youtubeChannel") : $t("workspace.profile")}{#if scopeAnalysis("profile").analyzing}<i class="mode-busy-dot" aria-hidden="true"></i>{/if}</button>{#if platform === "youtube"}<button class:active={workflowMode === "playlist"} type="button" role="tab" onclick={() => selectWorkflowMode("playlist")}><ListVideo size={15} />{$t("workspace.youtubePlaylist")}{#if scopeAnalysis("playlist").analyzing}<i class="mode-busy-dot" aria-hidden="true"></i>{/if}</button>{/if}</div>
+              <div class="mode-switch" role="tablist" aria-label={$t("workspace.mode")} style:--platform-color={platformMeta[platform].color}>
+                <button class:active={workflowMode === "single"} type="button" role="tab" aria-selected={workflowMode === "single"} onclick={() => selectWorkflowMode("single")}><Download size={15} />{$t("workspace.single")}{#if scopeAnalysis("single").analyzing}<i class="mode-busy-dot" aria-hidden="true"></i>{/if}</button>
+                <button class:active={workflowMode === "profile"} type="button" role="tab" aria-selected={workflowMode === "profile"} onclick={() => selectWorkflowMode("profile")}><SquareStack size={15} />{platform === "youtube" ? $t("workspace.youtubeChannel") : $t("workspace.profile")}{#if scopeAnalysis("profile").analyzing}<i class="mode-busy-dot" aria-hidden="true"></i>{/if}</button>
+                {#if platform === "youtube"}<button class:active={workflowMode === "playlist"} type="button" role="tab" aria-selected={workflowMode === "playlist"} onclick={() => selectWorkflowMode("playlist")}><ListVideo size={15} />{$t("workspace.youtubePlaylist")}{#if scopeAnalysis("playlist").analyzing}<i class="mode-busy-dot" aria-hidden="true"></i>{/if}</button>{/if}
+              </div>
               {#if workflowMode !== "single" && profile}
                 <button class="icon-button console-collapse" type="button" title={$t("batch.collapseConsole")} aria-label={$t("batch.collapseConsole")} onclick={() => (batchConsoleExpanded = false)}><ChevronUp size={15} /></button>
               {/if}
             </div>
             <div class="signal-input">
-              <textarea bind:value={rawInput} rows="2" aria-label={$t("workspace.inputLabel")} placeholder={$t("workspace.placeholder")} onkeydown={(event) => { if ((event.ctrlKey || event.metaKey) && event.key === "Enter") analyze(); }}></textarea>
+              <textarea bind:value={rawInput} rows="2" aria-label={$t("workspace.inputLabel")} placeholder={$t("workspace.placeholder")} onkeydown={(event) => { if ((event.ctrlKey || event.metaKey) && event.key === "Enter") void analyze(); }}></textarea>
               <button class="icon-button paste-button" type="button" title={$t("workspace.paste")} aria-label={$t("workspace.paste")} onclick={pasteInput}><ClipboardPaste size={16} /></button>
             </div>
             <div class="console-actions">
-              <div class="console-meta"><span class="meta-chip" style:--platform-color={platformMeta[platform].color}>{platformMeta[platform].label}</span><span class="meta-chip auth" class:active-auth={authStatus === "active"}><i></i>{authStatus === "active" ? $t("auth.active") : $t("auth.guest")}</span></div>
-              <button class="analyze-button" type="button" disabled={currentAnalysis.analyzing || !rawInput.trim()} onclick={analyze}>{#if currentAnalysis.analyzing}<LoaderCircle class="spin" size={16} />{:else}<Search size={16} />{/if}<span>{currentAnalysis.analyzing ? $t("common.analyzing") : $t("common.analyze")}</span></button>
+              <div class="console-meta">
+                <button class="meta-chip auth" class:active-auth={authStatus === "active"} type="button" title={$t("workspace.authHint")} onclick={() => openSettings("auth", platform)}>
+                  <i></i><span>{authStatus === "active" ? $t("auth.active") : $t("auth.guest")}</span>
+                </button>
+                <button class="meta-chip path-chip" type="button" title={`${bootstrap?.saveDirectory ?? ""} · ${$t("workspace.saveDirHint")}`} onclick={quickPickSaveDirectory}>
+                  <FolderOpen size={13} /><span>{leafDirectoryName(bootstrap?.saveDirectory)}</span>
+                </button>
+              </div>
+              <div class="console-cta-group">
+                {#if currentAnalysis.analyzing}
+                  <button class="quiet-button cancel-analyze-button" type="button" onclick={cancelAnalysis}><X size={15} /><span>{$t("common.cancel")}</span></button>
+                {/if}
+                <button class="analyze-button" type="button" disabled={currentAnalysis.analyzing || !rawInput.trim()} onclick={analyze}>{#if currentAnalysis.analyzing}<LoaderCircle class="spin" size={16} />{:else}<Search size={16} />{/if}<span>{currentAnalysis.analyzing ? $t("common.analyzing") : $t("common.analyze")}</span></button>
+              </div>
             </div>
           </div>
           {/if}
@@ -823,7 +929,7 @@
             {#if preview}
               <div class="single-result">
                 <figure>{#if previewCoverUrl && !previewCoverFailed}<img src={previewCoverUrl} alt={preview.title} width="960" height="540" decoding="async" onerror={() => (previewCoverFailed = true)} />{:else}<div class="cover-placeholder"><PlatformIcon platform={preview.platform} size={52} /></div>{/if}<figcaption><span>{formatDuration(preview.durationSeconds)}</span></figcaption></figure>
-                <div class="result-detail"><span class="eyebrow">{platformMeta[preview.platform].label} / {preview.author}</span><h2>{preview.title}</h2><p>{preview.publishDate || "--"}</p>{#if previewIsAlbum}<div class="album-summary"><strong>{$t("content.album")}</strong><span>{preview.imageUrls?.length ?? 0} {$t("content.images")}</span></div>{:else}<SingleFormatList formats={previewFormats} selectedId={selectedFormatId} expanded={formatsExpanded} durationSeconds={preview.durationSeconds} onSelect={(formatId) => (selectedFormatId = formatId)} onExpandedChange={(expanded) => (formatsExpanded = expanded)} />{/if}<ContentOptions options={downloadOptions} onChange={(next) => (downloadOptions = next)} label={$t("single.downloadContent")} /><button class="download-button" type="button" disabled={operationBusy || !canDownloadSingle} onclick={downloadSingle}>{#if operationBusy}<LoaderCircle class="spin" size={18} />{:else}<Download size={18} />{/if}{$t("workspace.enqueue")}</button></div>
+                <div class="result-detail"><span class="eyebrow">{getPlatformLabel(preview.platform, $t)} / {preview.author}</span><h2>{preview.title}</h2><p>{preview.publishDate || "--"}</p>{#if previewIsAlbum}<div class="album-summary"><strong>{$t("content.album")}</strong><span>{preview.imageUrls?.length ?? 0} {$t("content.images")}</span></div>{:else}<SingleFormatList formats={previewFormats} selectedId={selectedFormatId} expanded={formatsExpanded} durationSeconds={preview.durationSeconds} onSelect={(formatId) => (selectedFormatId = formatId)} onExpandedChange={(expanded) => (formatsExpanded = expanded)} />{/if}<ContentOptions options={downloadOptions} onChange={(next) => (downloadOptions = next)} label={$t("single.downloadContent")} /><button class="download-button" type="button" disabled={operationBusy || !canDownloadSingle} onclick={downloadSingle}>{#if operationBusy}<LoaderCircle class="spin" size={18} />{:else}<Download size={18} />{/if}{$t("workspace.enqueue")}</button></div>
               </div>
             {:else}
               <div class="idle-stage">
@@ -868,6 +974,8 @@
         {bootstrap}
         {browserSources}
         busy={operationBusy}
+        initialSection={settingsSection}
+        initialPlatform={settingsPlatform}
         onClose={() => (settingsOpen = false)}
         onSave={handleSaveSettings}
         onPickDirectory={() => pickSaveDirectory(bootstrap!.saveDirectory)}
@@ -894,6 +1002,6 @@
   </div>
 
   {#snippet failed(error, reset)}
-    <div class="fatal-boundary"><strong>界面渲染失败</strong><p>{resolveErrorMessage(error)}</p><button class="primary-button" type="button" onclick={reset}>重新加载</button></div>
+    <div class="fatal-boundary"><strong>{$t("app.renderFailed")}</strong><p>{resolveErrorMessage(error)}</p><button class="primary-button" type="button" onclick={reset}>{$t("app.reload")}</button></div>
   {/snippet}
 </svelte:boundary>

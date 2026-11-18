@@ -30,22 +30,32 @@
     overscan: 8
   });
 
+  function measureRow(node: HTMLDivElement) {
+    $virtualizer.measureElement(node);
+    const observer = typeof ResizeObserver !== "undefined"
+      ? new ResizeObserver(() => $virtualizer.measureElement(node))
+      : null;
+    observer?.observe(node);
+    return {
+      destroy() {
+        observer?.disconnect();
+      }
+    };
+  }
+
   $effect(() => {
     const count = items.length;
     const scrollElement = viewport;
-    // setOptions publishes back to the virtualizer store; do not subscribe this effect to that write.
     untrack(() => {
       $virtualizer.setOptions({ count, getScrollElement: () => scrollElement });
     });
   });
 
   function formatOptionLabel(item: VideoAsset, format: VideoFormat) {
-    // 无编码信息（如早期的「自适应」占位）时显示封装容器更直观
     const codec = format.codec && format.codec !== "自适应" ? format.codec : format.container;
     const size = format.fileSizeBytes && format.fileSizeBytes > 0
       ? formatFileSize(format.fileSizeBytes)
       : (() => {
-          // 无真实大小时按标称码率估算
           const estimate = estimateFileSize(format.bitrateKbps, item.durationSeconds);
           return estimate ? formatFileSize(estimate) : "--";
         })();
@@ -68,7 +78,9 @@
       {#if selectedIds.has(item.assetId)}<Check size={15} />{/if}
     </button>
     <Thumb url={item.coverUrl} platform={item.platform} title={item.title} iconSize={16} />
-    <div class="batch-copy">
+    <!-- svelte-ignore a11y_click_events_have_key_events -->
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div class="batch-copy" onclick={(event) => onToggle(item.assetId, index, event.shiftKey)}>
       <strong title={item.title}>{item.title}</strong>
       <span>{imageCount > 0 ? `${$t("content.album")} · ${imageCount} ${$t("content.images")}` : item.author || "Unknown"} · {item.publishDate || "--"}</span>
     </div>
@@ -95,6 +107,7 @@
     <div class="virtual-space" style:height={`${$virtualizer.getTotalSize()}px`}>
       {#each $virtualizer.getVirtualItems() as virtualRow (virtualRow.key)}
         <div
+          use:measureRow
           class="virtual-row"
           style:transform={`translateY(${virtualRow.start}px)`}
           data-index={virtualRow.index}

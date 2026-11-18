@@ -260,5 +260,20 @@
   "settings.selectProfile": "Select an available, real profile",
   "settings.syncAllPlatforms": "Sync all three platforms",
   "settings.otherMethods": "Other methods",
-  "settings.alwaysSelected": "Remember consent for all three platforms’ domains"
+  "settings.alwaysSelected": "Remember consent for all three platforms’ domains",
+  "platform.douyin": "Douyin",
+  "platform.bilibili": "Bilibili",
+  "platform.youtube": "YouTube",
+  "workspace.platformSwitch": "Target platform",
+  "workspace.clipboardError": "Unable to read clipboard. Please paste manually.",
+  "workspace.saveDirHint": "Click to change save folder",
+  "workspace.authHint": "Click to configure platform login",
+  "progress.indexingChannel": "Indexing channel videos…",
+  "progress.indexingPlaylist": "Indexing playlist videos…",
+  "progress.analyzingLink": "Analyzing media link…",
+  "progress.indexing": "Indexing items",
+  "single.coverLoadFailed": "Media parsed, but thumbnail failed to load: ",
+  "history.noMatch": "No matching history entries",
+  "app.renderFailed": "Interface failed to render",
+  "app.reload": "Reload"
 }

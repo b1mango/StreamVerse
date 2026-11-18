@@ -260,5 +260,20 @@
   "settings.selectProfile": "请选择可用的真实 Profile",
   "settings.syncAllPlatforms": "同步三个平台",
   "settings.otherMethods": "其他方式",
-  "settings.alwaysSelected": "记住对三个平台域名的同意"
+  "settings.alwaysSelected": "记住对三个平台域名的同意",
+  "platform.douyin": "抖音",
+  "platform.bilibili": "Bilibili",
+  "platform.youtube": "YouTube",
+  "workspace.platformSwitch": "目标平台",
+  "workspace.clipboardError": "无法读取剪贴板，请手动粘贴链接。",
+  "workspace.saveDirHint": "点击更换下载目录",
+  "workspace.authHint": "点击配置当前平台登录态",
+  "progress.indexingChannel": "正在建立频道作品索引…",
+  "progress.indexingPlaylist": "正在建立合集作品索引…",
+  "progress.analyzingLink": "正在解析作品链接…",
+  "progress.indexing": "正在建立作品索引",
+  "single.coverLoadFailed": "作品已解析，但缩略图加载失败：",
+  "history.noMatch": "没有匹配的下载记录",
+  "app.renderFailed": "界面渲染失败",
+  "app.reload": "重新加载"
 }

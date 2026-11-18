@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { CheckCircle2, CircleX, FolderOpen, Pause, Play, RefreshCw, Trash2, X } from "@lucide/svelte";
+  import { FolderOpen, Pause, Play, RefreshCw, Trash2, X } from "@lucide/svelte";
   import { platformMeta } from "../options";
   import { t } from "../i18n";
   import Thumb from "./Thumb.svelte";
@@ -34,7 +34,7 @@
         <strong title={task.title}>{task.title}</strong>
         <div class="task-meta">
           <span class="platform-code" style:--platform-color={platformMeta[task.platform].color}>{platformMeta[task.platform].code}</span>
-          <span>{$t(`task.${task.status}`)}{task.status === "downloading" ? ` · ${task.speedText}` : ""}</span>
+          <span>{$t(`task.${task.status}`)}{task.status === "downloading" && task.speedText ? ` · ${task.speedText}` : ""}</span>
           {#if task.etaText && task.status === "downloading"}<span>{task.etaText}</span>{/if}
         </div>
       </div>
@@ -59,7 +59,7 @@
       {/if}
       {#if ["completed", "failed", "cancelled"].includes(task.status)}
         <button class="icon-button task-remove" type="button" title={$t("task.remove")} aria-label={`${$t("task.remove")} ${task.title}`} onclick={() => onRemove(task)}>
-          {#if task.status === "completed"}<CheckCircle2 size={15} />{:else}<CircleX size={15} />{/if}
+          <X size={15} />
         </button>
       {/if}
     </div>
@@ -69,7 +69,7 @@
 <aside class:collapsed class="task-panel" aria-label={$t("app.taskQueue")}>
   <header class="task-header">
     <div><h2>{$t("app.taskQueue")}</h2><span class="task-count">{tasks.length}</span></div>
-    <button class="icon-button" type="button" title={$t("task.clearFinished")} aria-label={$t("task.clearFinished")} onclick={onClear}><Trash2 size={16} /></button>
+    <button class="icon-button" type="button" disabled={finishedTasks.length === 0} title={$t("task.clearFinished")} aria-label={$t("task.clearFinished")} onclick={onClear}><Trash2 size={16} /></button>
   </header>
   <div class="task-list" aria-live="polite">
     {#if tasks.length === 0}

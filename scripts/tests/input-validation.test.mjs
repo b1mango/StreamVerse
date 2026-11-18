@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { detectInputTarget, validateInputTarget } from "../../src/lib/input-validation.ts";
+import { detectInputTarget, resolveInputRoute, validateInputTarget } from "../../src/lib/input-validation.ts";
 
 test("detects platform and workflow from supported links", () => {
   assert.deepEqual(detectInputTarget("https://space.bilibili.com/123"), {
@@ -69,5 +69,40 @@ test("keeps YouTube channel and playlist workflows separate", () => {
   assert.match(
     validateInputTarget("https://www.youtube.com/playlist?list=PL123", "youtube", "profile") ?? "",
     /合集/
+  );
+});
+
+test("resolves valid cross-platform and cross-mode URLs for automatic workspace routing", () => {
+  assert.deepEqual(resolveInputRoute("https://space.bilibili.com/123", "douyin", "single"), {
+    platform: "bilibili",
+    mode: "profile",
+    switched: true
+  });
+  assert.deepEqual(resolveInputRoute("https://www.youtube.com/playlist?list=PL123", "youtube", "single"), {
+    platform: "youtube",
+    mode: "playlist",
+    switched: true
+  });
+  assert.deepEqual(resolveInputRoute("https://v.douyin.com/abcdef/", "youtube", "playlist"), {
+    platform: "douyin",
+    mode: "single",
+    switched: true
+  });
+  assert.deepEqual(resolveInputRoute("https://v.douyin.com/abcdef/", "douyin", "profile"), {
+    platform: "douyin",
+    mode: "profile",
+    switched: false
+  });
+  assert.equal(resolveInputRoute("https://www.bilibili.com/", "douyin", "single"), null);
+});
+
+test("supports English validation messages when language is en", () => {
+  assert.match(
+    validateInputTarget("https://www.bilibili.com/", "bilibili", "single", "en") ?? "",
+    /not a supported video or creator profile URL/
+  );
+  assert.match(
+    validateInputTarget("not-a-url", "douyin", "single", "en") ?? "",
+    /No supported video/
   );
 });
