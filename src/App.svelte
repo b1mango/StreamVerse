@@ -808,7 +808,7 @@
   } = createMacShellDrag();
 </script>
 
-<svelte:head><meta name="theme-color" content={bootstrap?.theme === "light" ? "#eef0f1" : "#0b0d0e"} /></svelte:head>
+<svelte:head><meta name="theme-color" content={bootstrap?.theme === "light" ? "#eef0f1" : "#08070a"} /></svelte:head>
 
 <svelte:window onmousedown={handleMacShellMouseDown} ondblclick={handleMacShellDblClick} />
 

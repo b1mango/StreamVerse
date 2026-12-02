@@ -24,13 +24,40 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   width: 100%;
   height: 100%;
   box-sizing: border-box;
-  background: var(--app-wash);
+  /* 与个人站（b1mango.cc）一致的黑紫渐变底：顶部暗紫/暗粉晕向近黑，铺满整个窗口；
+     底部再铺一团极淡的紫色环境光 */
+  background:
+    radial-gradient(ellipse 140% 90% at 50% 0%, #2e2838 0%, #2a222d 35%, transparent 75%),
+    radial-gradient(ellipse 100% 50% at 50% 112%, rgba(86, 62, 124, .34), transparent 72%),
+    var(--app-wash);
 }
 
 /* 结构容器：不参与布局，子元素直接落在 .app-shell 的网格上 */
 .app-frame {
   display: contents;
 }
+
+/* 个人站同款胶片噪点：粗细两层 feTurbulence，overlay + soft-light 混合覆盖全窗口 */
+.app-shell::before,
+.app-shell::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+}
+.app-shell::before {
+  mix-blend-mode: overlay;
+  opacity: .5;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch' result='t'/%3E%3CfeColorMatrix in='t' type='matrix' values='0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 0.9 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  background-size: 180px 180px;
+}
+.app-shell::after {
+  mix-blend-mode: soft-light;
+  opacity: .22;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='90' height='90'%3E%3Cfilter id='m'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='1.4' numOctaves='2' stitchTiles='stitch' result='t'/%3E%3CfeColorMatrix in='t' type='matrix' values='0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 1 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23m)'/%3E%3C/svg%3E");
+}
+
 
 /* 无边框窗口的自定义标题栏（仅 Windows 桌面端渲染） */
 .titlebar { grid-column: 1 / -1; display: flex; align-items: center; justify-content: flex-end; height: 32px; border-bottom: 1px solid var(--line); background: transparent; user-select: none; }
@@ -46,11 +73,11 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .app-shell.is-macos:not(.has-titlebar) { grid-template-rows: 44px minmax(0, 1fr); }
 
 .mac-titlebar { grid-column: 1 / -1; border-bottom: 1px solid var(--line); user-select: none; -webkit-user-select: none; cursor: default; }
-.is-macos .mac-titlebar { background: rgba(11, 13, 14, .46); backdrop-filter: blur(24px) saturate(1.4); -webkit-backdrop-filter: blur(24px) saturate(1.4); }
+.is-macos .mac-titlebar { background: rgba(9, 8, 13, .38); backdrop-filter: blur(24px) saturate(1.4); -webkit-backdrop-filter: blur(24px) saturate(1.4); }
 .is-macos .stage-header, .is-macos .task-header, .is-macos .nav-rail { user-select: none; -webkit-user-select: none; cursor: default; }
 
-.is-macos .nav-rail { background: rgba(11, 13, 14, .5); backdrop-filter: blur(24px) saturate(1.4); -webkit-backdrop-filter: blur(24px) saturate(1.4); }
-.is-macos .stage-header { background: rgba(11, 13, 14, .36); backdrop-filter: blur(24px) saturate(1.4); -webkit-backdrop-filter: blur(24px) saturate(1.4); }
+.is-macos .nav-rail { background: rgba(9, 8, 13, .42); backdrop-filter: blur(24px) saturate(1.4); -webkit-backdrop-filter: blur(24px) saturate(1.4); }
+.is-macos .stage-header { background: rgba(9, 8, 13, .32); backdrop-filter: blur(24px) saturate(1.4); -webkit-backdrop-filter: blur(24px) saturate(1.4); }
 .is-macos .task-panel { background: rgba(13, 16, 18, .56); backdrop-filter: blur(26px) saturate(1.4); -webkit-backdrop-filter: blur(26px) saturate(1.4); }
 .is-macos .toast, .is-macos .select-popup, .is-macos .consent-dialog { background: color-mix(in srgb, var(--dialog) 84%, transparent); backdrop-filter: blur(24px) saturate(1.5); -webkit-backdrop-filter: blur(24px) saturate(1.5); }
 
@@ -70,6 +97,11 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   .task-group-label { background: var(--panel); backdrop-filter: none; -webkit-backdrop-filter: none; }
 }
 
+/* 噪点纹理仅用于深色主题，浅色下会显得脏 */
+[data-theme="light"] .app-shell::before,
+[data-theme="light"] .app-shell::after {
+  display: none;
+}
 [data-theme="light"] .app-shell {
   background: var(--app-wash);
 }

@@ -4,18 +4,18 @@
   --font-display: Inter, "Segoe UI Variable Display", "PingFang SC", "Microsoft YaHei", sans-serif;
   --font-mono: "Cascadia Mono", "SFMono-Regular", Consolas, monospace;
 
-  --bg: #0b0d0e;
-  --app-wash: #0b0d0e;
-  --rail: #0e1113;
-  --header: rgba(11, 13, 14, .84);
-  --panel: #101316;
-  --sheet: #121619;
-  --dialog: #15191d;
-  --surface: #15191c;
-  --surface-raised: #1b2024;
+  --bg: #08070a;
+  --app-wash: #08070a;
+  --rail: #0b0a0e;
+  --header: rgba(8, 7, 10, .82);
+  --panel: #0d0c10;
+  --sheet: #100e14;
+  --dialog: #131118;
+  --surface: #141219;
+  --surface-raised: #1a1721;
   --surface-faint: rgba(255, 255, 255, .03);
-  --control: #181d21;
-  --input: #0e1113;
+  --control: #18151f;
+  --input: #0c0a0f;
   --hover: rgba(255, 255, 255, .05);
   --selected: rgba(255, 255, 255, .075);
   --line: rgba(235, 241, 246, .085);
@@ -40,7 +40,7 @@
   --youtube: #ff4d45;
 
   --scroll: rgba(215, 224, 229, .24);
-  --media-stage: #090b0c;
+  --media-stage: #08070a;
 
   --radius-s: 6px;
   --radius-m: 10px;
