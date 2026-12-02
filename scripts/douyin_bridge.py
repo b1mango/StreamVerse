@@ -14,6 +14,7 @@ import math
 import os
 import re
 import sys
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -33,12 +34,14 @@ if str(VENDOR_ROOT) not in sys.path:
     sys.path.insert(0, str(VENDOR_ROOT))
 
 import httpx  # noqa: E402
+from urllib.parse import urlencode  # noqa: E402
 
 from crawlers.douyin.web.endpoints import DouyinAPIEndpoints  # noqa: E402
 from crawlers.douyin.web.utils import (  # noqa: E402
     AwemeIdFetcher,
     config as utils_config,
 )
+from crawlers.douyin.web.xbogus import XBogus  # noqa: E402
 from crawlers.douyin.web.web_crawler import (  # noqa: E402
     DouyinWebCrawler,
     config as crawler_config,
@@ -121,6 +124,34 @@ def build_cookie_header(cookie_file: Path | None) -> str:
         pairs.append(f"{name}={value}")
 
     return "; ".join(pairs)
+
+
+LOGIN_SESSION_COOKIES = ("sessionid", "sessionid_ss")
+LOGIN_EXPIRED_MESSAGE = (
+    "抖音登录态已失效（登录 Cookie 已过期），主页批量需要登录。"
+    "请在浏览器重新登录抖音后，到设置里重新导入登录态再试。"
+)
+
+
+def has_current_login_cookie(cookie_file: Path | None, now: float | None = None) -> bool:
+    """True when a Douyin session cookie exists and has not expired (0 = session cookie)."""
+    if not cookie_file or not cookie_file.exists():
+        return False
+    current_time = time.time() if now is None else now
+    for raw_line in cookie_file.read_text("utf-8").splitlines():
+        line = raw_line[len("#HttpOnly_"):] if raw_line.startswith("#HttpOnly_") else raw_line
+        columns = line.split("\t")
+        if len(columns) < 7 or columns[5] not in LOGIN_SESSION_COOKIES:
+            continue
+        if "douyin.com" not in columns[0] or not "\t".join(columns[6:]).strip():
+            continue
+        try:
+            expires = int(columns[4] or 0)
+        except ValueError:
+            expires = 0
+        if expires == 0 or expires > current_time:
+            return True
+    return False
 
 
 def patch_cookie_config(cookie_header: str) -> None:
@@ -498,15 +529,32 @@ def douyin_web_headers(cookie_header: str) -> dict[str, str]:
     return headers
 
 
+def sign_x_bogus(query: str, user_agent: str) -> str:
+    """Return ``query`` with an X-Bogus signature computed over the exact string sent."""
+    return f"{query}&X-Bogus={XBogus(user_agent).getXBogus(query)[1]}"
+
+
 async def fetch_web_json(
-    client: httpx.AsyncClient, endpoint: str, params: dict[str, Any]
+    client: httpx.AsyncClient,
+    endpoint: str,
+    params: dict[str, Any],
+    *,
+    sign: bool = False,
 ) -> dict[str, Any]:
     # Keep the open-platform request minimal, but declare the client version:
     # omitting it makes Douyin truncate desc with a legacy-client warning.
     # These are protocol versions, independent of StreamVerse's app version.
-    response = await client.get(endpoint, params={
+    query = urlencode({
         "aid": "6383", "version_code": "290100", "version_name": "29.1.0", **params,
     })
+    headers = None
+    if sign:
+        # Since 2026-12 the post list returns an empty body without a signature;
+        # X-Bogus over the open-platform request is accepted (a_bogus is not).
+        # The signature binds the User-Agent, so send the exact UA it was made for.
+        query = sign_x_bogus(query, DESKTOP_UA)
+        headers = {"User-Agent": DESKTOP_UA}
+    response = await client.get(f"{endpoint}?{query}", headers=headers)
     if response.status_code == 403:
         raise RuntimeError("抖音接口拒绝访问（HTTP 403），请稍后重试或更新登录状态。")
     response.raise_for_status()
@@ -607,7 +655,7 @@ async def _fetch_user_posts_fast(
         try:
             response = await fetch_web_json(client, DouyinAPIEndpoints.USER_POST, {
                 "sec_user_id": sec_user_id, "max_cursor": max_cursor, "count": count,
-            })
+            }, sign=True)
             if not isinstance(response.get("aweme_list"), list):
                 raise RuntimeError("抖音主页未返回作品列表，请稍后重试。")
             return response
@@ -621,6 +669,8 @@ async def _fetch_user_posts_fast(
 async def analyze_profile(
     url: str, cookie_file: Path | None, limit: int
 ) -> dict[str, Any]:
+    if cookie_file and not has_current_login_cookie(cookie_file):
+        raise RuntimeError(LOGIN_EXPIRED_MESSAGE)
     cookie_header = build_cookie_header(cookie_file)
     patch_cookie_config(cookie_header)
     using_login = bool(cookie_file)
@@ -656,6 +706,7 @@ async def analyze_profile(
     skipped_count = 0
     max_cursor = 0
     has_more = True
+    served_as_guest = False
 
     kwargs = await crawler.get_douyin_headers()
     profile_headers = douyin_web_headers(cookie_header)
@@ -668,9 +719,16 @@ async def analyze_profile(
         transport=httpx.AsyncHTTPTransport(retries=3),
     ) as client:
         while has_more and len(items) < normalized_limit:
-            response = await _fetch_user_posts_fast(
-                client, sec_user_id, max_cursor, count=20,
-            )
+            try:
+                response = await _fetch_user_posts_fast(
+                    client, sec_user_id, max_cursor, count=20,
+                )
+            except RuntimeError:
+                # Guests only get the first page; later pages come back without a list.
+                if served_as_guest:
+                    raise RuntimeError(LOGIN_EXPIRED_MESSAGE) from None
+                raise
+            served_as_guest = served_as_guest or bool(response.get("not_login_module"))
 
             aweme_list = response.get("aweme_list") or []
             if not aweme_list:
